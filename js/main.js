@@ -457,13 +457,16 @@
   }
 
   /* --------------------------------------------------------------------
-   * 9b. ZGODA NA COOKIES + GOOGLE ANALYTICS 4
-   * GA4 ładuje się wyłącznie po kliknięciu "Akceptuję" (przed zgodą nie ma
-   * żadnych połączeń z Google). Wybór jest zapamiętany w localStorage;
-   * zmienić go można przyciskiem "Ustawienia cookies" w stopce.
+   * 9b. ZGODA NA COOKIES + GOOGLE ANALYTICS 4 + LINKEDIN INSIGHT TAG
+   * GA4 i LinkedIn Insight Tag ładują się wyłącznie po kliknięciu "Akceptuję"
+   * (przed zgodą nie ma żadnych połączeń z Google ani LinkedIn). Wybór jest
+   * zapamiętany w localStorage; zmienić go można przyciskiem "Ustawienia
+   * cookies" w stopce.
    * ------------------------------------------------------------------ */
   const GA_ID = "G-H74VMKLQQ9";
-  const CONSENT_KEY = "mw_cookie_consent_v1"; /* "granted" | "denied" */
+  const LINKEDIN_PARTNER_ID = "11524441";
+  /* v2: zgoda obejmuje teraz także cele marketingowe (LinkedIn), więc wcześniejsze wybory (v1) wygasają */
+  const CONSENT_KEY = "mw_cookie_consent_v2"; /* "granted" | "denied" */
 
   function readConsent() {
     try { return window.localStorage.getItem(CONSENT_KEY); } catch (e) { return null; }
@@ -520,6 +523,41 @@
     });
   }
 
+  function enableMarketing() {
+    if (window.__mwLiLoaded) return;
+    window.__mwLiLoaded = true;
+    window._linkedin_partner_id = LINKEDIN_PARTNER_ID;
+    window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
+    window._linkedin_data_partner_ids.push(window._linkedin_partner_id);
+    if (!window.lintrk) {
+      window.lintrk = function (a, b) { window.lintrk.q.push([a, b]); };
+      window.lintrk.q = [];
+    }
+    const first = document.getElementsByTagName("script")[0];
+    const s = document.createElement("script");
+    s.type = "text/javascript";
+    s.async = true;
+    s.src = "https://snap.licdn.com/li.lms-analytics/insight.min.js";
+    first.parentNode.insertBefore(s, first);
+  }
+
+  function disableMarketing() {
+    /* cookie pierwszej strony LinkedIn (li_fat_id) usuwamy; skrypt już załadowany w tej wizycie zatrzymuje przeładowanie */
+    const host = window.location.hostname;
+    const parts = host.split(".");
+    const domains = ["", host, "." + host];
+    if (parts.length > 2) domains.push("." + parts.slice(-2).join("."));
+    document.cookie.split(";").forEach(function (c) {
+      const name = c.split("=")[0].trim();
+      if (name === "li_fat_id") {
+        domains.forEach(function (d) {
+          document.cookie = name + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/" + (d ? "; domain=" + d : "");
+        });
+      }
+    });
+    return !!window.__mwLiLoaded;
+  }
+
   function showConsentBanner() {
     let notice = document.querySelector(".cookie-notice");
     if (notice) notice.remove();
@@ -528,7 +566,7 @@
     notice.setAttribute("role", "region");
     notice.setAttribute("aria-label", "Zgoda na pliki cookies");
     notice.innerHTML =
-      '<p class="cookie-notice__text">Ta strona korzysta z plików cookies w celach statystycznych. ' +
+      '<p class="cookie-notice__text">Ta strona korzysta z plików cookies w celach statystycznych i marketingowych. ' +
       'Więcej informacji w <a href="cookies.html">Polityce cookies</a>.</p>' +
       '<div class="cookie-notice__actions">' +
       '<button type="button" class="btn btn--outline cookie-notice__btn" data-consent="denied">Odrzucam</button>' +
@@ -540,7 +578,14 @@
       btn.addEventListener("click", function () {
         const v = btn.getAttribute("data-consent");
         saveConsent(v);
-        if (v === "granted") enableAnalytics(); else disableAnalytics();
+        if (v === "granted") {
+          enableAnalytics();
+          enableMarketing();
+        } else {
+          disableAnalytics();
+          /* jeśli LinkedIn był już załadowany w tej wizycie, przeładuj stronę, żeby go zatrzymać */
+          if (disableMarketing()) { window.location.reload(); return; }
+        }
         notice.classList.remove("is-visible");
         window.setTimeout(function () { notice.remove(); }, 400);
       });
@@ -549,9 +594,15 @@
 
   function initConsent() {
     const stored = readConsent();
-    if (stored === "granted") enableAnalytics();
-    else if (stored === "denied") disableAnalytics();
-    else window.setTimeout(showConsentBanner, 700);
+    if (stored === "granted") {
+      enableAnalytics();
+      enableMarketing();
+    } else if (stored === "denied") {
+      disableAnalytics();
+      disableMarketing();
+    } else {
+      window.setTimeout(showConsentBanner, 700);
+    }
     document.querySelectorAll("[data-cookie-settings]").forEach(function (b) {
       b.addEventListener("click", showConsentBanner);
     });
